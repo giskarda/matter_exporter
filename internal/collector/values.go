@@ -72,6 +72,26 @@ var valueMetrics = []valueMetric{
 		convert: scaled(1000), // mW
 	},
 	{
+		desc:      valueDesc("matter_voltage_volts", "Electrical Power Measurement (0x0090) Voltage in volts."),
+		valueType: prometheus.GaugeValue, cluster: 0x0090, attribute: 4,
+		convert: scaled(1000), // mV
+	},
+	{
+		desc:      valueDesc("matter_current_amperes", "Electrical Power Measurement (0x0090) ActiveCurrent in amperes."),
+		valueType: prometheus.GaugeValue, cluster: 0x0090, attribute: 5,
+		convert: scaled(1000), // mA
+	},
+	{
+		desc:      valueDesc("matter_reboots_total", "General Diagnostics (0x0033) RebootCount: device reboots since manufacturing or factory reset."),
+		valueType: prometheus.CounterValue, cluster: 0x0033, attribute: 1,
+		convert: scaled(1),
+	},
+	{
+		desc:      valueDesc("matter_operational_seconds_total", "General Diagnostics (0x0033) TotalOperationalHours in seconds (hour resolution)."),
+		valueType: prometheus.CounterValue, cluster: 0x0033, attribute: 3,
+		convert: hoursToSeconds,
+	},
+	{
 		desc:      valueDesc("matter_energy_watt_hours_total", "Electrical Energy Measurement (0x0091) CumulativeEnergyImported in watt-hours."),
 		valueType: prometheus.CounterValue, cluster: 0x0091, attribute: 1,
 		convert: cumulativeEnergy,
@@ -112,6 +132,11 @@ func scaled(div float64) func(json.RawMessage) (float64, bool) {
 		f, ok := number(raw)
 		return f / div, ok
 	}
+}
+
+func hoursToSeconds(raw json.RawMessage) (float64, bool) {
+	f, ok := number(raw)
+	return f * 3600, ok
 }
 
 func boolean(raw json.RawMessage) (float64, bool) {

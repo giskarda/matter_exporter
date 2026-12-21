@@ -59,6 +59,10 @@ consumer — including this exporter — will see it.
 | `matter_battery_percent` | % | Power Source (0x002F) |
 | `matter_active_power_watts` | W | Electrical Power Measurement (0x0090) |
 | `matter_energy_watt_hours_total` | Wh | Electrical Energy Measurement (0x0091) |
+| `matter_voltage_volts` | V | Electrical Power Measurement (0x0090) |
+| `matter_current_amperes` | A | Electrical Power Measurement (0x0090) |
+| `matter_reboots_total` | reboots | General Diagnostics (0x0033), `RebootCount` |
+| `matter_operational_seconds_total` | s (hour resolution) | General Diagnostics (0x0033), `TotalOperationalHours` |
 
 All value metrics carry `node_id` and `endpoint` labels.
 

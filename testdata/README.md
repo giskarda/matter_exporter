@@ -22,3 +22,10 @@ It was anonymised before being committed:
   lists those clusters.
 
 Everything else is as sent by the server.
+
+`eve_energy_node.json` is one node object (node 5, an Eve Energy plug) taken
+from the `start_listening` dump above, used by the collector tests.
+General Diagnostics was stripped from the capture; its `0/51/1`
+(RebootCount) and `0/51/3` (TotalOperationalHours) come from a later
+`get_nodes` dump of the same node (2026-12-21), where both are plain
+integers.

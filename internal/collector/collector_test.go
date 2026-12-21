@@ -2,13 +2,16 @@ package collector
 
 import (
 	"encoding/json"
+	"log/slog"
 	"math"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	"github.com/giskarda/matter_exporter/internal/matterws"
 	"github.com/giskarda/matter_exporter/internal/state"
 	"github.com/giskarda/matter_exporter/internal/state/statetest"
 )
@@ -229,6 +232,10 @@ func TestConverters(t *testing.T) {
 		{"occupied", occupancy, `1`, 1, true},
 		{"occupied with other bits", occupancy, `3`, 1, true},
 		{"unoccupied", occupancy, `0`, 0, true},
+		{"voltage mV", scaled(1000), `212399`, 212.399, true},
+		{"current mA", scaled(1000), `439`, 0.439, true},
+		{"operational hours", hoursToSeconds, `1234`, 4442400, true},
+		{"operational hours of wrong type", hoursToSeconds, `"1"`, 0, false},
 		{"energy mWh", cumulativeEnergy, `{"0":1500}`, 1.5, true},
 		{"energy with extra fields", cumulativeEnergy, `{"0":2000,"3":16634}`, 2, true},
 		{"energy without value", cumulativeEnergy, `{"3":16634}`, 0, false},
@@ -242,6 +249,110 @@ func TestConverters(t *testing.T) {
 			}
 			if ok && math.Abs(got-tt.want) > 1e-9 {
 				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// electricalMetrics are the metrics a smart plug produces from Electrical
+// Power/Energy Measurement (0x0090/0x0091) and General Diagnostics (0x0033).
+var electricalMetrics = []string{
+	"matter_active_power_watts",
+	"matter_voltage_volts",
+	"matter_current_amperes",
+	"matter_energy_watt_hours_total",
+	"matter_reboots_total",
+	"matter_operational_seconds_total",
+}
+
+// loadNode reads a node object, as found in the server's node dump, from a
+// JSON fixture.
+func loadNode(t *testing.T, path string) matterws.Node {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n matterws.Node
+	if err := json.Unmarshal(data, &n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestCollectElectrical(t *testing.T) {
+	tests := []struct {
+		name string
+		snap func(t *testing.T) state.Snapshot
+		want string
+	}{
+		{
+			name: "Eve Energy node from the server dump",
+			snap: func(t *testing.T) state.Snapshot {
+				s := state.New(slog.New(slog.DiscardHandler))
+				s.Connected(matterws.ServerInfo{}, []matterws.Node{loadNode(t, "../../testdata/eve_energy_node.json")})
+				return s.Snapshot()
+			},
+			want: `
+# HELP matter_active_power_watts Electrical Power Measurement (0x0090) ActivePower in watts.
+# TYPE matter_active_power_watts gauge
+matter_active_power_watts{endpoint="2",node_id="5"} 76.4
+# HELP matter_voltage_volts Electrical Power Measurement (0x0090) Voltage in volts.
+# TYPE matter_voltage_volts gauge
+matter_voltage_volts{endpoint="2",node_id="5"} 212.399
+# HELP matter_current_amperes Electrical Power Measurement (0x0090) ActiveCurrent in amperes.
+# TYPE matter_current_amperes gauge
+matter_current_amperes{endpoint="2",node_id="5"} 0.439
+# HELP matter_energy_watt_hours_total Electrical Energy Measurement (0x0091) CumulativeEnergyImported in watt-hours.
+# TYPE matter_energy_watt_hours_total counter
+matter_energy_watt_hours_total{endpoint="2",node_id="5"} 109275
+# HELP matter_reboots_total General Diagnostics (0x0033) RebootCount: device reboots since manufacturing or factory reset.
+# TYPE matter_reboots_total counter
+matter_reboots_total{endpoint="0",node_id="5"} 109
+# HELP matter_operational_seconds_total General Diagnostics (0x0033) TotalOperationalHours in seconds (hour resolution).
+# TYPE matter_operational_seconds_total counter
+matter_operational_seconds_total{endpoint="0",node_id="5"} 1.81584e+07
+`,
+		},
+		{
+			name: "clusters are found on whichever endpoint lists them; null is skipped",
+			snap: func(t *testing.T) state.Snapshot {
+				n := statetest.Node(t, 9, true, map[string]string{
+					"0/29/1": `[29,51]`,
+					"0/51/1": `3`,
+					"0/51/3": `null`,
+					// Electrical clusters on endpoint 1, not 2.
+					"1/29/1":  `[29,144,145]`,
+					"1/144/4": `230000`,
+					"1/144/5": `null`,
+					"1/144/8": `1500`,
+					"1/145/1": `{"0":2000}`,
+					"2/29/1":  `[29,6]`,
+					"2/144/4": `120000`, // not in endpoint 2's ServerList
+				})
+				return state.Snapshot{Connected: true, Nodes: []state.Node{n}}
+			},
+			want: `
+# HELP matter_active_power_watts Electrical Power Measurement (0x0090) ActivePower in watts.
+# TYPE matter_active_power_watts gauge
+matter_active_power_watts{endpoint="1",node_id="9"} 1.5
+# HELP matter_voltage_volts Electrical Power Measurement (0x0090) Voltage in volts.
+# TYPE matter_voltage_volts gauge
+matter_voltage_volts{endpoint="1",node_id="9"} 230
+# HELP matter_energy_watt_hours_total Electrical Energy Measurement (0x0091) CumulativeEnergyImported in watt-hours.
+# TYPE matter_energy_watt_hours_total counter
+matter_energy_watt_hours_total{endpoint="1",node_id="9"} 2
+# HELP matter_reboots_total General Diagnostics (0x0033) RebootCount: device reboots since manufacturing or factory reset.
+# TYPE matter_reboots_total counter
+matter_reboots_total{endpoint="0",node_id="9"} 3
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := New(&statetest.Source{Snap: tt.snap(t)})
+			if err := testutil.CollectAndCompare(c, strings.NewReader(tt.want), electricalMetrics...); err != nil {
+				t.Error(err)
 			}
 		})
 	}
